@@ -1,6 +1,7 @@
 package com.takeoff.tests;
 
 import com.takeoff.base.AuthenticatedTest;
+import com.takeoff.config.ConfigManager;
 import com.takeoff.pages.BookingPage;
 import com.takeoff.pages.RefundPage;
 import com.takeoff.pages.SearchPage;
@@ -71,8 +72,30 @@ public class RefundTests extends AuthenticatedTest {
         return sb.toString();
     }
 
-    /** Searches, books, and issues a real ticket with Full Payment, returning its booking reference (utid). */
+    /**
+     * Searches, books, and issues a real ticket with Full Payment, returning
+     * its booking reference (utid). Retries with a different departure date
+     * (back to the search page) if any step fails - fare/seat availability
+     * for a specific date isn't guaranteed, and each attempt uses fresh
+     * unique passenger details so a retry never collides with the failed
+     * one.
+     */
     private String issueFreshTicket(RefundPage refundPage) {
+        RuntimeException lastFailure = null;
+        for (int dateOffsetDays = 0; dateOffsetDays <= 4; dateOffsetDays++) {
+            try {
+                return attemptIssueFreshTicket(refundPage, LocalDate.now().plusMonths(1).plusDays(dateOffsetDays));
+            } catch (RuntimeException e) {
+                lastFailure = e;
+                System.out.println("Booking attempt failed (" + e.getClass().getSimpleName() + ": " + e.getMessage()
+                        + ") - navigating back to Search and retrying with a different date.");
+                page.navigate(ConfigManager.b2bUrl() + "search");
+            }
+        }
+        throw lastFailure;
+    }
+
+    private String attemptIssueFreshTicket(RefundPage refundPage, LocalDate departureDate) {
         String suffix = uniqueSuffix();
         String lastName = "AutoTest" + uniqueAlphaSuffix();
 
@@ -81,7 +104,7 @@ public class RefundTests extends AuthenticatedTest {
         // non-refundable with a different booking flow entirely (confirmed by
         // exploration), which would silently break everything downstream.
         SearchPage searchPage = new SearchPage(page);
-        searchPage.searchOneWayFlight("Dhaka", "DAC", "Dubai", "DXB", LocalDate.now().plusMonths(1), "BS");
+        searchPage.searchOneWayFlight("Dhaka", "DAC", "Dubai", "DXB", departureDate, "BS");
         searchPage.selectResult(0);
 
         BookingPage bookingPage = new BookingPage(page);

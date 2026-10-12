@@ -6,3 +6,4 @@ allure-report/
 .vscode/
 .env
 *.log
+.claude/settings.local.json

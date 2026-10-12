@@ -134,12 +134,20 @@ public class RefundPage extends BasePage {
      * "Eligible" status to show before counting checkboxes - counting too
      * early can miss the passenger checkbox entirely and leave "Get
      * Quotation" permanently disabled.
+     *
+     * <p>The passenger checkbox can start pre-checked (confirmed by
+     * exploration), so this only clicks a box that isn't already checked -
+     * blindly clicking every box would uncheck it instead, leaving "Get
+     * Quotation" disabled with no visible error.
      */
     public void selectAllForRefund() {
         page.waitForSelector("text=Eligible", new Page.WaitForSelectorOptions().setTimeout(30000));
         Locator checkboxes = page.getByRole(AriaRole.CHECKBOX);
         int count = checkboxes.count();
         for (int i = 0; i < count; i++) {
+            if (checkboxes.nth(i).isChecked()) {
+                continue;
+            }
             // Checking one box can re-render the form (e.g. segment selection
             // affecting passenger eligibility) - a pause between clicks avoids
             // acting on a stale element once that happens.
