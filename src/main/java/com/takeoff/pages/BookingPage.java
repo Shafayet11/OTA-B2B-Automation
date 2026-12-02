@@ -12,11 +12,13 @@ import java.time.LocalDate;
  * fare (Regular or Branded) on the results page. IMPORTANT: {@code BookingTests}
  * must never call {@link #confirmBooking()} against this environment - it
  * submits a real reservation against live fare inventory and charges the
- * agent's account balance (confirmed with the team). The one exception is
+ * agent's account balance (confirmed with the team). The exceptions are
  * {@code RefundTests}, which needs an actually-issued ticket to test the
- * Refund button against and so drives this for real (confirmed with the user)
- * - see {@link RefundPage} for the rest of that flow (review and ticket
- * issuance), which picks up right after {@link #confirmBooking()}.
+ * Refund button against, and {@code StaffTests}' role-permission tests,
+ * which need a real Hold booking to verify the Booking/Ticketing role
+ * boundary at Issue Ticket - both drive this for real (confirmed with the
+ * user) - see {@link RefundPage} for the rest of that flow (review and
+ * ticket issuance), which picks up right after {@link #confirmBooking()}.
  */
 public class BookingPage extends BasePage {
 

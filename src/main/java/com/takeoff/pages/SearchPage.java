@@ -2,6 +2,7 @@ package com.takeoff.pages;
 
 import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
+import com.microsoft.playwright.PlaywrightException;
 import com.microsoft.playwright.options.AriaRole;
 
 import java.time.LocalDate;
@@ -37,13 +38,13 @@ public class SearchPage extends BasePage {
         this.originButton = page.locator("button:has-text('Leaving From')");
         this.destinationButton = page.locator("button:has-text('Going To')");
         this.dateButton = page.locator("button", new Page.LocatorOptions().setHasText(Pattern.compile("^\\d{1,2} \\w{3} \\d{4}")));
-        this.locationSearchInput = page.locator("input[placeholder='Search city, airport or code']");
+        this.locationSearchInput = page.locator("input[placeholder='Type the airport name, code, city or country']");
         this.searchSubmitButton = page.locator("button[type='button']")
                 .filter(new Locator.FilterOptions().setHasText(Pattern.compile("^\\s*Search\\s*$")));
         this.flightDetailsLinks = page.locator("text=Flight Details");
         this.selectButtons = page.locator("button:has-text('Select')");
         this.viewPriceButtons = page.locator("button:has-text('View Price')");
-        this.airlineCodeInput = page.locator("input[placeholder='Example: BS, VQ TK']");
+        this.airlineCodeInput = page.locator("input[placeholder='Example: BS, VQ, TK']");
     }
 
     /** Runs a full one-way search: origin, destination, date, then submits. */
@@ -76,16 +77,40 @@ public class SearchPage extends BasePage {
     }
 
     public void selectOrigin(String query, String airportCode) {
-        originButton.click();
-        // The previous picker's input can stay mounted (hidden), so scope to the one just opened.
-        locationSearchInput.last().fill(query);
-        page.locator("button", new Page.LocatorOptions().setHasText(airportCode)).first().click();
+        selectAirport(originButton, query, airportCode);
     }
 
     public void selectDestination(String query, String airportCode) {
-        destinationButton.click();
-        locationSearchInput.last().fill(query);
-        page.locator("button", new Page.LocatorOptions().setHasText(airportCode)).first().click();
+        selectAirport(destinationButton, query, airportCode);
+    }
+
+    /**
+     * Opening the "Going To" picker right after selecting "Leaving From" can
+     * silently fail to open at all, or open and then auto-close on its own
+     * well under a second later, before the typed query's results ever have
+     * a chance to render (confirmed by exploration: a live diagnostic saw it
+     * stay open anywhere from under 200ms to ~950ms across otherwise
+     * identical runs, with no consistent trigger found - not a stability/
+     * timing issue fixable by waiting longer on any single step). Retrying
+     * the whole open-fill-select sequence from scratch, rather than any one
+     * step within it, is what actually gets past it.
+     */
+    private void selectAirport(Locator trigger, String query, String airportCode) {
+        PlaywrightException lastFailure = null;
+        for (int attempt = 0; attempt < 6; attempt++) {
+            try {
+                page.keyboard().press("Escape");
+                trigger.click();
+                // The previous picker's input can stay mounted (hidden), so scope to the one just opened.
+                locationSearchInput.last().fill(query, new Locator.FillOptions().setTimeout(3000));
+                page.locator("button", new Page.LocatorOptions().setHasText(airportCode)).first()
+                        .click(new Locator.ClickOptions().setTimeout(3000));
+                return;
+            } catch (PlaywrightException e) {
+                lastFailure = e;
+            }
+        }
+        throw lastFailure;
     }
 
     /**
@@ -94,19 +119,35 @@ public class SearchPage extends BasePage {
      * aria-hidden until "Next Month" is clicked - only then does it become
      * part of the accessibility tree that getByRole can find. Only supports
      * dates within the next month, which is all these tests need.
+     *
+     * <p>Opening this picker right after the destination one can suffer the
+     * same auto-close-shortly-after-open behavior described on
+     * {@link #selectAirport} - retrying the whole open-navigate-pick sequence
+     * from scratch is what gets past it there too.
      */
     public void selectDepartureDate(LocalDate date) {
-        dateButton.click();
-        page.locator("button[aria-label='Go to the Next Month']").click();
-
         // Note: Pattern.quote() wraps the string in Java's \Q..\E syntax, which
         // is meaningless to the JS regex engine Playwright actually matches
         // against - the text here has no regex metacharacters, so build the
         // pattern as a plain string instead.
         String monthFull = date.getMonth().getDisplayName(TextStyle.FULL, Locale.ENGLISH);
         Pattern target = Pattern.compile(monthFull + " " + date.getDayOfMonth() + "(st|nd|rd|th), " + date.getYear());
-        page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName(target)).first().click();
-        page.keyboard().press("Escape");
+        Locator dayButton = page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName(target)).first();
+
+        PlaywrightException lastFailure = null;
+        for (int attempt = 0; attempt < 6; attempt++) {
+            try {
+                page.keyboard().press("Escape");
+                dateButton.click();
+                clickResilient(page.locator("button[aria-label='Go to the Next Month']"));
+                clickResilient(dayButton);
+                page.keyboard().press("Escape");
+                return;
+            } catch (PlaywrightException e) {
+                lastFailure = e;
+            }
+        }
+        throw lastFailure;
     }
 
     public void submitSearch() {

@@ -8,6 +8,7 @@ import com.microsoft.playwright.options.AriaRole;
 import java.time.LocalDate;
 import java.time.format.TextStyle;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 public abstract class BasePage {
 
@@ -27,17 +28,20 @@ public abstract class BasePage {
 
     /**
      * Shared shadcn/radix form pattern across this app's pages: a labeled
-     * field renders as a control (input/button) plus a label, both direct
-     * children of a "relative" wrapper div - the label sits after the
-     * control on some forms (a floating {@code <span>}) and before it on
-     * others (a plain {@code <label>}). Scoping to that wrapper is how an
-     * individual field gets identified, since most controls share generic
-     * placeholders or no name attribute at all.
+     * field renders as a control (input/button) plus a label, both inside a
+     * "relative" wrapper div - the label sits after the control on some
+     * forms (a floating {@code <span>}) and before it on others (a plain
+     * {@code <label>}). The label isn't necessarily a *direct* child of that
+     * wrapper (confirmed by exploration - some forms nest it one level
+     * deeper, inside the same flex container as the control), so this
+     * matches it as a descendant rather than requiring {@code >}. Scoping to
+     * the wrapper is how an individual field gets identified, since most
+     * controls share generic placeholders or no name attribute at all.
      */
     protected Locator fieldByLabel(String label) {
         return page.locator(
-                "div.relative:has(> span:has-text('" + label + "')), " +
-                        "div.relative:has(> label:has-text('" + label + "'))");
+                "div.relative:has(span:has-text('" + label + "')), " +
+                        "div.relative:has(label:has-text('" + label + "'))");
     }
 
     /** Opens a shadcn/radix Select trigger (role=combobox) and picks the option with this exact text. */
@@ -70,10 +74,55 @@ public abstract class BasePage {
             // Falls through to explicit Year/Month navigation below.
         }
         dialog.locator("button[aria-label='Choose the Year']").click();
-        page.getByRole(AriaRole.OPTION, new Page.GetByRoleOptions().setName(String.valueOf(date.getYear())).setExact(true)).click();
+        clickCalendarOption(String.valueOf(date.getYear()));
         dialog.locator("button[aria-label='Choose the Month']").click();
-        page.getByRole(AriaRole.OPTION, new Page.GetByRoleOptions()
-                .setName(date.getMonth().getDisplayName(TextStyle.SHORT, Locale.ENGLISH)).setExact(true)).click();
+        clickCalendarOption(date.getMonth().getDisplayName(TextStyle.SHORT, Locale.ENGLISH));
         dayButton.click();
+    }
+
+    /**
+     * Clicks a Year/Month popover option. These can report "element is not
+     * stable" indefinitely on this app (observed: 30s of continuous retries,
+     * never resolving) - likely a nearby live-updating element (e.g. a fare
+     * hold countdown) causing a layout reflow on every render tick, which
+     * defeats Playwright's two-consecutive-frames stability check even
+     * though the option itself isn't actually moving.
+     */
+    private void clickCalendarOption(String optionText) {
+        clickResilient(page.getByRole(AriaRole.OPTION, new Page.GetByRoleOptions().setName(optionText).setExact(true)));
+    }
+
+    /**
+     * Fails fast on the normal click, then falls back to a force click (skips
+     * the stability/hit-testing checks, not the visibility one) - the
+     * locator is re-resolved against the live DOM either way, so the force
+     * click still lands on whatever instance of the element exists at that
+     * moment rather than a stale handle. Some lists on this app (e.g. the
+     * airport autocomplete) keep remounting their rows as search results
+     * stream in, which otherwise defeats Playwright's stability check
+     * indefinitely (observed: 30s of continuous "element was detached from
+     * the DOM, retrying" without ever settling).
+     */
+    protected void clickResilient(Locator target) {
+        try {
+            target.click(new Locator.ClickOptions().setTimeout(5000));
+        } catch (PlaywrightException unstable) {
+            target.click(new Locator.ClickOptions().setForce(true).setTimeout(5000));
+        }
+    }
+
+    /**
+     * Logs out via the account-menu "Logout" link in the topbar, present on
+     * every authenticated page regardless of which account (main agent or a
+     * sub-agent staff login) is signed in - the topbar always shows the
+     * agency's own name, never the individual staff member's, so the trigger
+     * is matched by the "(FTxxxxx)" agent-code pattern next to it rather than
+     * a specific name.
+     */
+    public void logout() {
+        page.locator("button", new Page.LocatorOptions().setHasText(Pattern.compile("\\(FT\\d+\\)"))).first().click();
+        page.getByText("Logout", new Page.GetByTextOptions().setExact(true)).click();
+        page.waitForTimeout(2000);
+        new HomePage(page).dismissPromoDialogIfPresent();
     }
 }

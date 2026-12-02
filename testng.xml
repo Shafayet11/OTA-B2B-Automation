@@ -42,4 +42,17 @@
         </classes>
     </test>
 
+    <test name="Staff Tests" parallel="false">
+        <classes>
+            <class name="com.takeoff.tests.StaffTests">
+                <!-- Creates two real Hold bookings and issues a real ticket every run -
+                     left out of the default suite, same as SignupTests. Run it directly
+                     with -Dtest=StaffTests#subUserRolePermissionsEscalateAcrossRoles. -->
+                <methods>
+                    <exclude name="subUserRolePermissionsEscalateAcrossRoles"/>
+                </methods>
+            </class>
+        </classes>
+    </test>
+
 </suite>

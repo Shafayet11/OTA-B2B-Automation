@@ -62,7 +62,7 @@ public class RefundPage extends BasePage {
         Locator reviewCheckbox = page.getByText("I confirm that all information", new Page.GetByTextOptions().setExact(false));
         Locator confirmButton = page.locator("button:has-text('Confirm Booking')").last();
 
-        for (int attempt = 0; attempt < 15 && !page.url().contains("booking-view"); attempt++) {
+        for (int attempt = 0; attempt < 15 && !page.url().contains("booking-view") && !isBookingPermissionDenied(); attempt++) {
             if (reviewCheckbox.count() > 0) {
                 page.getByRole(AriaRole.CHECKBOX).first().click();
             }
@@ -72,9 +72,23 @@ public class RefundPage extends BasePage {
             page.waitForTimeout(10000);
         }
 
+        if (isBookingPermissionDenied()) {
+            throw new IllegalStateException("Booking was rejected: \"You don't have permission for Booking\"");
+        }
         if (!page.url().contains("booking-view")) {
             throw new IllegalStateException("Never reached the Hold booking (booking-view) after confirming the traveller steps");
         }
+    }
+
+    /**
+     * The explicit "Booking Failed" page shown instead of a Hold booking
+     * when the signed-in account's role doesn't permit booking at all (the
+     * "Searching" role - confirmed by exploration). Checked eagerly inside
+     * {@link #agreeAndConfirmReview} so it fails fast instead of exhausting
+     * all 15 retries first.
+     */
+    public boolean isBookingPermissionDenied() {
+        return page.getByText("You don't have permission for Booking").count() > 0;
     }
 
     /**
@@ -105,10 +119,60 @@ public class RefundPage extends BasePage {
      * Agrees to T&C and issues the ticket for real with Full Payment (the
      * pre-selected default) - charges the agent's account balance. Callers
      * should poll {@link #waitForTicketIssued} rather than wait on this page.
+     *
+     * <p>Clicking Issue Ticket immediately after the checkbox can race the
+     * checkbox's own state update and hit the button while it's still
+     * disabled (confirmed by exploration) - polling until it actually
+     * reports checked is more reliable than a fixed pause.
      */
     public void agreeAndIssueTicket() {
-        page.getByRole(AriaRole.CHECKBOX).first().click();
+        Locator agreeCheckbox = page.getByRole(AriaRole.CHECKBOX).first();
+        agreeCheckbox.click();
+        for (int attempt = 0; attempt < 10 && !agreeCheckbox.isChecked(); attempt++) {
+            page.waitForTimeout(300);
+        }
         page.locator("button:has-text('Issue Ticket')").click();
+    }
+
+    /**
+     * The explicit error shown in place of a working Issue Ticket action
+     * when the signed-in account's role doesn't permit issuing (the
+     * "Booking" role, unlike "Ticketing" - confirmed by exploration). The
+     * booking stays on Hold and no money moves when this appears.
+     */
+    public boolean isTicketIssuingPermissionDenied() {
+        return page.getByText("You don't have ticket issuing permission").count() > 0;
+    }
+
+    /**
+     * True once Issue Ticket has actually gone through - its Pay Link/Hold
+     * status section is replaced by Void/Refund actions as soon as the agent
+     * is actually charged. The final airline ticket number can still take
+     * longer to populate (status shows "Ordered" rather than "Issued" in the
+     * meantime - see {@link #waitForTicketIssued}), but this is the
+     * immediate, reliable signal that the charge went through (confirmed by
+     * exploration).
+     */
+    public boolean hasProgressedPastHold() {
+        return page.getByText("Hold", new Page.GetByTextOptions().setExact(true)).count() == 0;
+    }
+
+    /**
+     * Polls (reloading booking-view) until the booking moves past Hold, or
+     * gives up - Issue Ticket's loading spinner can stay visible well past a
+     * minute even once the backend has already finished (see class
+     * javadoc), so checking the in-page state once right after the click is
+     * unreliable.
+     */
+    public boolean waitUntilProgressedPastHold(String bookingReference) {
+        for (int attempt = 0; attempt < 24; attempt++) {
+            if (hasProgressedPastHold()) {
+                return true;
+            }
+            page.waitForTimeout(5000);
+            page.navigate(ConfigManager.b2bUrl() + "booking-view?utid=" + bookingReference + "&status=Confirmed");
+        }
+        return hasProgressedPastHold();
     }
 
     /** Polls ticket-view until the ticket shows status "Issued", confirming issuance actually completed. */

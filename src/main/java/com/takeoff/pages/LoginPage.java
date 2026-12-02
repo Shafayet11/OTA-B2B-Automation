@@ -25,10 +25,29 @@ public class LoginPage extends BasePage {
         this.errorMessage = page.locator("p.text-destructive");
     }
 
+    /**
+     * Fills and submits the login form, retrying if it doesn't go through.
+     * {@code fill()} can race the form's hydration right after navigating
+     * here - the inputs visibly hold the typed text (it's really in the DOM,
+     * {@code inputValue()} agrees), but if React hadn't finished attaching
+     * its own change handler yet, its controlled state stays empty, so
+     * submitting shows "Email/Password is required" instead of logging in
+     * (confirmed by exploration: reproduced consistently navigating straight
+     * to the homepage and logging in right away). Re-filling and resubmitting
+     * after a short wait is what actually recovers from this - the DOM value
+     * alone isn't a reliable enough signal to check instead.
+     */
     public void login(String email, String password) {
-        emailInput.fill(email);
-        passwordInput.fill(password);
-        loginButton.click();
+        for (int attempt = 0; attempt < 4; attempt++) {
+            emailInput.fill(email);
+            passwordInput.fill(password);
+            loginButton.click();
+            page.waitForTimeout(1500);
+            if (page.getByText("is required").count() == 0) {
+                return;
+            }
+            page.waitForTimeout(1500);
+        }
     }
 
     /** Login failure re-renders the page asynchronously, so wait for the message rather than checking immediately. */
